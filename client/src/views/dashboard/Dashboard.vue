@@ -142,7 +142,7 @@
         <el-card shadow="hover" class="chart-card chart-stagger">
           <div slot="header" class="chart-header">
             <div class="chart-header-bar"></div>
-            <span class="chart-header-title">漏洞趋势</span>
+            <span class="chart-header-title">漏洞趋势（月度/季度）</span>
           </div>
           <div ref="vulnTrendChart" style="height: 380px"></div>
         </el-card>
@@ -415,7 +415,7 @@ export default {
       if (!this.$refs.vulnTrendChart) return
       this.vulnTrendChartInstance = echarts.init(this.$refs.vulnTrendChart)
       const data = this.summary.vuln_trend || []
-      const quarters = data.map(d => d.year + ' Q' + d.quarter)
+      const periods = data.map(d => d.period_label || (d.period_type === 'monthly' ? `${d.year} ${d.month}月` : `${d.year} Q${d.quarter}`))
       const critical = data.map(d => d.critical_count)
       const high = data.map(d => d.high_count)
       const medium = data.map(d => d.medium_count)
@@ -439,9 +439,9 @@ export default {
         grid: { left: 50, right: 20, top: 30, bottom: 50 },
         xAxis: {
           type: 'category',
-          data: quarters,
+          data: periods,
           boundaryGap: false,
-          axisLabel: { fontSize: 11, color: 'rgba(255,255,255,0.65)' },
+          axisLabel: { fontSize: 11, color: 'rgba(255,255,255,0.65)', interval: 'auto', rotate: 30 },
           axisLine: { lineStyle: { color: 'rgba(255,255,255,0.15)' } }
         },
         yAxis: {

@@ -171,6 +171,7 @@ import previewGuardMixin from '@/mixins/preview-guard'
 import { FileViewer } from '@file-viewer/vue2.7'
 import officePreset from '@file-viewer/preset-office'
 import fvFeature from '@/config/fv-feature'
+import { formatVulnerabilityPeriod } from '@/utils/vulnerability-scan'
 
 export default {
   name: 'PenetrationTest',
@@ -181,6 +182,7 @@ export default {
     return {
       activeTab: 'internal',
       records: [],
+      recordsRequestId: 0,
       loading: false,
       page: 1,
       pageSize: 5,
@@ -208,6 +210,7 @@ export default {
       selectedFile: null,
       fileList: [],
       vulnScanOptions: [],
+      vulnScanOptionsRequestId: 0,
       // 预览
       previewVisible: false,
       previewDownloadUrl: '',
@@ -229,32 +232,53 @@ export default {
     this.fetchData()
   },
   methods: {
+    formatVulnerabilityPeriod,
     async fetchData() {
+      const requestId = ++this.recordsRequestId
+      const testType = this.activeTab
       this.loading = true
       try {
-        const params = { page: this.page, page_size: this.pageSize, test_type: this.activeTab }
+        const params = { page: this.page, page_size: this.pageSize, test_type: testType }
         if (this.filterYear) params.year = this.filterYear
         if (this.keyword) params.keyword = this.keyword
         const res = await getPenetrationTests(params)
+        if (requestId !== this.recordsRequestId) return
         this.records = res.data || []
         this.total = res.total || 0
       } catch (e) {
         console.error(e)
       } finally {
-        this.loading = false
-        this.$nextTick(() => this.calcTableHeight())
+        if (requestId === this.recordsRequestId) {
+          this.loading = false
+          this.$nextTick(() => this.calcTableHeight())
+        }
       }
     },
-    async fetchVulnScans() {
+    async fetchVulnScans(scanType) {
+      const requestId = ++this.vulnScanOptionsRequestId
       try {
-        const res = await getVulnerabilityScans({ page: 1, page_size: 200, scan_type: this.activeTab })
-        this.vulnScanOptions = res.data || []
+        const pageSize = 100
+        let page = 1
+        let records = []
+        let total = 0
+        do {
+          const res = await getVulnerabilityScans({ page, page_size: pageSize, scan_type: scanType })
+          const batch = res.data || []
+          records = records.concat(batch)
+          total = res.total || records.length
+          if (batch.length === 0 || records.length >= total) break
+          page += 1
+        } while (true)
+        if (this.showUpload && requestId === this.vulnScanOptionsRequestId) {
+          this.vulnScanOptions = records
+        }
       } catch (e) {
         console.error(e)
       }
     },
     formatVulnScanLabel(vs) {
-      const base = `${vs.year}-Q${vs.quarter}-${vs.scan_type === 'internal' ? '内部' : '外部'} (${vs.report_date || '无日期'})`
+      const period = formatVulnerabilityPeriod(vs.quarter, vs.report_date)
+      const base = `${vs.year}-${period}-${vs.scan_type === 'internal' ? '内部' : '外部'} (${vs.report_date || '无日期'})`
       if (vs.scan_type === 'internal') {
         const regions = (vs.regions || []).map(r => r.name).join(', ')
         return regions ? `${base} | ${regions}` : `${base} | 无区域`
@@ -265,7 +289,7 @@ export default {
     formatVulnScanTooltip(vs) {
       const lines = [
         `年份: ${vs.year}`,
-        `季度: Q${vs.quarter}`,
+        `周期: ${formatVulnerabilityPeriod(vs.quarter, vs.report_date)}`,
         `类型: ${vs.scan_type === 'internal' ? '内部' : '外部'}`,
         `报告日期: ${vs.report_date || '无'}`
       ]
@@ -295,8 +319,9 @@ export default {
     openUpload() {
       this.resetUploadForm()
       this.uploadForm.test_type = this.activeTab
+      this.vulnScanOptions = []
       this.showUpload = true
-      this.fetchVulnScans()
+      this.fetchVulnScans(this.uploadForm.test_type)
     },
     resetUploadForm() {
       const now = new Date()
@@ -330,8 +355,9 @@ export default {
         description: row.description || '',
         vulnerability_scan_ids: (row.vulnerability_scans || []).map(vs => vs.id)
       }
+      this.vulnScanOptions = []
       this.showUpload = true
-      this.fetchVulnScans()
+      this.fetchVulnScans(this.uploadForm.test_type)
     },
     async handleUpload() {
       this.$refs.uploadFormRef.validate(async valid => {
@@ -389,7 +415,8 @@ export default {
     // 预览漏洞扫描报告
     async handlePreviewVulnScan(vs) {
       this.previewDownloadUrl = getVulnerabilityScanDownloadUrl(vs.id)
-      const name = vs.file_name || `漏洞扫描-${vs.year}-Q${vs.quarter}-${vs.scan_type === 'internal' ? '内部' : '外部'}`
+      const period = formatVulnerabilityPeriod(vs.quarter, vs.report_date)
+      const name = vs.file_name || `漏洞扫描-${vs.year}-${period}-${vs.scan_type === 'internal' ? '内部' : '外部'}`
       this.currentFileName = name
       this.currentFileType = vs.file_name ? vs.file_name.split('.').pop().toLowerCase() : ''
       const previewUrl = getVulnerabilityScanPreviewUrl(vs.id)

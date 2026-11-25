@@ -349,7 +349,7 @@ func GetFieldLabels(resourceType string) map[string]string {
 	case "vulnerability_scan":
 		return map[string]string{
 			"Year":             "年份",
-			"Quarter":          "季度",
+			"Quarter":          "周期",
 			"ReportDate":       "报告日期",
 			"AssetCount":       "资产数量",
 			"ExternalIP":       "对外 IP",

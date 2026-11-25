@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"it-platform-server/database"
@@ -22,13 +24,16 @@ type OSStat struct {
 	Count  int64  `json:"count"`
 }
 
-// VulnTrendItem 漏洞趋势数据点（按季度）
+// VulnTrendItem 漏洞趋势数据点（按月或季度）
 type VulnTrendItem struct {
-	Year          int `json:"year"`
-	Quarter       int `json:"quarter"`
-	CriticalCount int `json:"critical_count"`
-	HighCount     int `json:"high_count"`
-	MediumCount   int `json:"medium_count"`
+	Year          int    `json:"year"`
+	Quarter       int    `json:"quarter,omitempty"`
+	Month         int    `json:"month,omitempty"`
+	PeriodType    string `json:"period_type"`
+	PeriodLabel   string `json:"period_label"`
+	CriticalCount int    `json:"critical_count"`
+	HighCount     int    `json:"high_count"`
+	MediumCount   int    `json:"medium_count"`
 }
 
 // TrendStat 操作日志趋势
@@ -41,6 +46,28 @@ type TrendStat struct {
 type SoftwareUpdateStat struct {
 	NeedUpdate bool  `json:"need_update"`
 	Count      int64 `json:"count"`
+}
+
+func vulnerabilityTrendCutoff(now time.Time) (int, string) {
+	currentQuarter := (int(now.Month())-1)/3 + 1
+	cutoffQuarter := now.Year()*4 + currentQuarter - 7
+	cutoffDate := time.Date(now.Year(), time.Month((currentQuarter-1)*3+1), 1, 0, 0, 0, 0, now.Location()).AddDate(0, -21, 0).Format("2006-01-02")
+	return cutoffQuarter, cutoffDate
+}
+
+func sortVulnerabilityTrends(items []VulnTrendItem) {
+	periodKey := func(item VulnTrendItem) int {
+		if item.PeriodType == "monthly" {
+			return item.Year*12 + item.Month
+		}
+		return item.Year*12 + item.Quarter*3
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if periodKey(items[i]) == periodKey(items[j]) {
+			return items[i].PeriodType == "monthly"
+		}
+		return periodKey(items[i]) < periodKey(items[j])
+	})
 }
 
 // DashboardSummary 看板统计
@@ -103,15 +130,34 @@ func DashboardSummary(c *gin.Context) {
 		Group("os_types.name").
 		Scan(&osStats)
 
-	// 漏洞趋势（按季度聚合，最近8个季度）
-	var vulnTrend []VulnTrendItem
-	cutoffQ := now.Year()*4 + int(now.Month()-1)/3 - 7 // 最近8个季度的起始季度编号
+	// 漏洞趋势（最近8个季度，按月和季度分别聚合）
+	cutoffQ, cutoffDate := vulnerabilityTrendCutoff(now)
+
+	var quarterlyTrend []VulnTrendItem
 	db.Model(&models.VulnerabilityScan{}).
 		Select("year, quarter, SUM(critical_count) as critical_count, SUM(high_count) as high_count, SUM(medium_count) as medium_count").
-		Where("deleted_at IS NULL AND (year * 4 + quarter) >= ?", cutoffQ).
+		Where("deleted_at IS NULL AND quarter BETWEEN 1 AND 4 AND (year * 4 + quarter) >= ?", cutoffQ).
 		Group("year, quarter").
-		Order("year ASC, quarter ASC").
-		Scan(&vulnTrend)
+		Scan(&quarterlyTrend)
+
+	var monthlyTrend []VulnTrendItem
+	db.Model(&models.VulnerabilityScan{}).
+		Select("year, MONTH(STR_TO_DATE(report_date, '%Y-%m-%d')) as month, SUM(critical_count) as critical_count, SUM(high_count) as high_count, SUM(medium_count) as medium_count").
+		Where("deleted_at IS NULL AND quarter = 0 AND STR_TO_DATE(report_date, '%Y-%m-%d') IS NOT NULL AND report_date >= ?", cutoffDate).
+		Group("year, MONTH(STR_TO_DATE(report_date, '%Y-%m-%d'))").
+		Scan(&monthlyTrend)
+
+	for i := range quarterlyTrend {
+		quarterlyTrend[i].PeriodType = "quarterly"
+		quarterlyTrend[i].PeriodLabel = fmt.Sprintf("%d Q%d", quarterlyTrend[i].Year, quarterlyTrend[i].Quarter)
+	}
+	for i := range monthlyTrend {
+		monthlyTrend[i].PeriodType = "monthly"
+		monthlyTrend[i].PeriodLabel = fmt.Sprintf("%d %d月", monthlyTrend[i].Year, monthlyTrend[i].Month)
+	}
+
+	vulnTrend := append(quarterlyTrend, monthlyTrend...)
+	sortVulnerabilityTrends(vulnTrend)
 
 	// 近30天操作日志趋势
 	var trendStats []TrendStat
