@@ -175,6 +175,7 @@ export default {
       categories: [],
       keyword: '',
       categoryFilter: '',
+      isDeepLink: false,
       loading: false,
       gridKey: 0,
       // 预览相关
@@ -199,6 +200,11 @@ export default {
     }
   },
   created() {
+    // 管理端「公开页」按钮深链：?keyword=<表单标题>，由 vue-router 解码
+    const q = this.$route.query
+    this.keyword = typeof q.keyword === 'string' ? q.keyword : ''
+    this.categoryFilter = typeof q.category === 'string' ? q.category : ''
+    this.isDeepLink = !!(this.keyword || this.categoryFilter)
     this.fetchForms()
   },
   methods: {
@@ -214,6 +220,14 @@ export default {
         this.items = res.data.data || []
         this.categories = res.data.categories || []
         this.gridKey++
+        // 深链未命中（表单被取消发布或删除）→ 退回全量，避免公开页看起来是空的
+        if (this.isDeepLink && !this.items.length) {
+          this.isDeepLink = false
+          this.keyword = ''
+          this.categoryFilter = ''
+          this.$message.info('未找到对应表单，已显示全部已发布表单')
+          await this.fetchForms()
+        }
       } catch (e) {
         console.error('获取表单列表失败:', e)
       } finally {

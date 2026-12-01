@@ -9,6 +9,7 @@
       <div class="header-actions">
         <el-button type="primary" size="small" icon="el-icon-upload2" @click="showUploadDialog">上传表单</el-button>
         <el-button size="small" icon="el-icon-link" @click="showCrossModuleDialog">跨模块引用</el-button>
+        <el-button size="small" icon="el-icon-view" @click="openPublicFormList()">公共服务</el-button>
       </div>
     </div>
 
@@ -58,10 +59,20 @@
         <el-table-column label="创建时间" width="180">
           <template slot-scope="scope">{{ formatDate(scope.row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="380" align="center" fixed="right">
+        <el-table-column label="操作" width="430" align="center" fixed="right">
           <template slot-scope="scope">
             <el-button size="mini" @click="handlePreview(scope.row)">预览</el-button>
             <el-button size="mini" @click="handleDownload(scope.row)">下载</el-button>
+            <el-tooltip :disabled="scope.row.is_published" content="未发布，无法访问公开页" placement="top">
+              <span class="op-tip-wrap">
+                <el-button
+                  size="mini"
+                  :disabled="!scope.row.is_published"
+                  :style="{ pointerEvents: scope.row.is_published ? 'auto' : 'none' }"
+                  @click="openPublicForm(scope.row)"
+                >公开页</el-button>
+              </span>
+            </el-tooltip>
             <el-button size="mini" @click="handleEdit(scope.row)">编辑</el-button>
             <el-button
               size="mini"
@@ -263,6 +274,7 @@ import { getDepartments } from '@/api/department'
 import DualControlDialog from '@/components/DualControlDialog.vue'
 import tableHeightMixin from '@/mixins/table-height'
 import previewGuardMixin from '@/mixins/preview-guard'
+import publicTabMixin from '@/mixins/public-tab'
 import { FileViewer } from '@file-viewer/vue2.7'
 import officePreset from '@file-viewer/preset-office'
 import fvFeature from '@/config/fv-feature'
@@ -270,7 +282,7 @@ import fvFeature from '@/config/fv-feature'
 export default {
   name: 'FormVault',
   components: { DualControlDialog, FileViewer },
-  mixins: [tableHeightMixin, previewGuardMixin],
+  mixins: [tableHeightMixin, previewGuardMixin, publicTabMixin],
   data() {
     return {
       items: [],
@@ -581,6 +593,16 @@ export default {
       await this.downloadFile(row.id, row.file_name)
     },
 
+    // ---- 免登录公开页（新标签页，需同步调用以免被弹窗拦截） ----
+    openPublicFormList() {
+      this.openPublicTab({ name: 'PublicForms' })
+    },
+    openPublicForm(row) {
+      // 公开页没有单条表单路由：用标题做 keyword 预筛，
+      // 后端 title LIKE '%kw%' 保证该条必然出现在结果中
+      this.openPublicTab({ name: 'PublicForms', query: { keyword: row.title || '' } })
+    },
+
     // ---- 跨模块引用 ----
     showCrossModuleDialog() {
       this.crossForm = {
@@ -786,6 +808,16 @@ export default {
 .header-actions {
   display: flex;
   gap: 10px;
+}
+
+/* 操作列按钮间距由 margin-right 排布，tooltip 包裹层内的按钮命中 :last-child 会被清零，需自行补回 */
+.op-tip-wrap { margin-right: 6px; }
+/* table-theme 的通用按钮色优先级高于 Element 的 .el-button.is-disabled，不覆盖就看不出禁用态 */
+.table-card ::v-deep .el-table .el-button.is-disabled {
+  color: #cbd5e1;
+  border-color: #e2e8f0;
+  background: transparent;
+  cursor: not-allowed;
 }
 
 .table-card {

@@ -10,7 +10,10 @@
         </svg>
         IT指南管理
       </h1>
-      <el-button type="primary" icon="el-icon-plus" @click="showCreateDialog">新建指南</el-button>
+      <div class="header-actions">
+        <el-button icon="el-icon-view" @click="openPublicGuideList()">公共服务</el-button>
+        <el-button type="primary" icon="el-icon-plus" @click="showCreateDialog">新建指南</el-button>
+      </div>
     </div>
 
     <!-- 筛选栏 -->
@@ -59,6 +62,12 @@
           </div>
         </div>
         <div class="card-footer">
+          <a
+            class="action-link"
+            :class="{ 'action-link-disabled': !item.is_published }"
+            :title="item.is_published ? '在新标签页打开公开指南页' : '未发布，无法访问公开页'"
+            @click.stop="openPublicGuide(item)"
+          >公开页</a>
           <a class="action-link" @click.stop="handleEdit(item)">编辑</a>
           <a class="action-link" @click.stop="openAttachDialog(item)">附件</a>
           <a class="action-link" @click.stop="handleTogglePublish(item)" :style="{ color: item.is_published ? '#D97706' : '#16A34A' }">
@@ -302,10 +311,12 @@
 <script>
 import { getITGuides, getITGuide, createITGuide, updateITGuide, deleteITGuide, publishITGuide, unpublishITGuide, uploadITGuideMedia, deleteITGuideMedia, deleteITGuideStep, createITGuideStep, updateITGuideStep, getITGuideAttachments, uploadITGuideAttachment, deleteITGuideAttachment } from '@/api/it_guide'
 import DualControlDialog from '@/components/DualControlDialog.vue'
+import publicTabMixin from '@/mixins/public-tab'
 
 export default {
   name: 'ITGuideList',
   components: { DualControlDialog },
+  mixins: [publicTabMixin],
   data() {
     return {
       items: [],
@@ -366,6 +377,15 @@ export default {
       } catch (e) { console.error(e) } finally { this.loading = false }
     },
     handleSearch() { this.fetchItems() },
+    // ---- 免登录公开页（新标签页，需同步调用以免被弹窗拦截） ----
+    openPublicGuideList() {
+      this.openPublicTab({ name: 'PublicITGuides' })
+    },
+    openPublicGuide(item) {
+      // 未发布时公开接口返回 404，前端直接拦掉
+      if (!item.is_published) return
+      this.openPublicTab({ name: 'PublicITGuideDetail', params: { id: item.id } })
+    },
     showCreateDialog() {
       this.dialogMode = 'create'
       this.editingId = null
@@ -930,6 +950,7 @@ export default {
 .filter-select { width: 140px; }
 .filter-select ::v-deep .el-input__inner { border-radius: 8px; height: 40px; line-height: 40px; }
 .page-header .el-button { border-radius: 10px; }
+.header-actions { display: flex; align-items: center; gap: 10px; }
 .loading-wrap { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
 .guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
 .guide-card { background: #fff; border: 1px solid #E2E8F0; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; transition: all 0.25s ease; }
@@ -945,11 +966,14 @@ export default {
 .tag-step { background: #EFF6FF; color: #2563EB; }
 .tag-video { background: #FFF7ED; color: #D97706; }
 .tag-category { background: #F1F5F9; color: #64748B; }
-.card-footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid #F1F5F9; display: flex; gap: 8px; }
+.card-footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid #F1F5F9; display: flex; gap: 8px; flex-wrap: wrap; }
 .action-link { font-size: 13px; font-weight: 500; color: #409EFF; text-decoration: none; padding: 6px 14px; border-radius: 6px; background: #EFF6FF; transition: all 0.25s ease; cursor: pointer; }
 .action-link:hover { background: #DBEAFE; color: #2563EB; }
 .action-danger { color: #DC2626; background: #FEF2F2; }
 .action-danger:hover { background: #FEE2E2; color: #B91C1C; }
+/* 复合选择器：与 .action-link:hover 同权重时靠源码顺序决胜，写成两类更稳 */
+.action-link.action-link-disabled { color: #94A3B8; background: #F1F5F9; cursor: not-allowed; }
+.action-link.action-link-disabled:hover { color: #94A3B8; background: #F1F5F9; }
 .empty-state { text-align: center; padding: 80px 20px; }
 .empty-state svg { margin-bottom: 16px; }
 .empty-title { font-size: 16px; font-weight: 600; color: #64748B; margin: 0 0 6px 0; }
