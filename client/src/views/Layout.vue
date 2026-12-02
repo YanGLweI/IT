@@ -132,6 +132,7 @@ export default {
           { index: '/topology', icon: 'network', title: '网络拓扑图' },
           { index: '/topology-config', icon: 'router', title: '拓扑关系配置' },
           { index: '/topology-graph', icon: 'switch', title: '拓扑图生成' },
+          { index: '/topology-graph-2', icon: 'globe', title: '拓扑图生成Ⅱ' },
           { index: '/change-management', icon: 'git-branch', title: '变更管理' },
           { index: '/vulnerability-scan', icon: 'search', title: '漏洞扫描' },
           { index: '/penetration-test', icon: 'crosshair', title: '渗透测试' },

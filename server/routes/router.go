@@ -83,6 +83,9 @@ func SetupRouter() *gin.Engine {
 			// 防火墙拓扑关系 - 查询（不需要双控）
 			protected.GET("/firewall-topology/tree", handlers.GetFirewallTopologyTree)
 
+			// 拓扑图生成Ⅱ - 推断拓扑语义（只读，不需要双控）
+			protected.GET("/topology-graph", handlers.GetTopologyGraph)
+
 			// 岗位权限管理 - 查询和排序（不需要双控）
 			protected.GET("/permission-rules", handlers.ListPermissionRules)
 			protected.GET("/permission-rules/position", handlers.GetPositionPermissions)

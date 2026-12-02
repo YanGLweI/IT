@@ -97,6 +97,7 @@ const routes = [
       { path: 'topology', name: 'Topology', component: () => import('../views/topology/TopologyView.vue'), meta: { title: '网络拓扑图', enTitle: 'Network Topology' } },
       { path: 'topology-config', name: 'TopologyConfig', component: () => import('../views/network-security/TopologyConfig.vue'), meta: { title: '拓扑关系配置', enTitle: 'Topology Configuration' } },
       { path: 'topology-graph', name: 'TopologyGraph', component: () => import('../views/network-security/TopologyGraph.vue'), meta: { title: '拓扑图生成', enTitle: 'Topology Generation' } },
+      { path: 'topology-graph-2', name: 'TopologyGraphII', component: () => import('../views/network-security/TopologyGraphII.vue'), meta: { title: '拓扑图生成Ⅱ', enTitle: 'Topology Generation II' } },
       { path: 'change-management', name: 'ChangeManagement', component: () => import('../views/network-security/ChangeManagement.vue'), meta: { title: '变更管理', enTitle: 'Change Management' } },
       { path: 'vulnerability-scan', name: 'VulnerabilityScan', component: () => import('../views/network-security/VulnerabilityScan.vue'), meta: { title: '漏洞扫描', enTitle: 'Vulnerability Scan' } },
       { path: 'penetration-test', name: 'PenetrationTest', component: () => import('../views/network-security/PenetrationTest.vue'), meta: { title: '渗透测试', enTitle: 'Penetration Test' } },
