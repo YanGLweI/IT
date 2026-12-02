@@ -7,6 +7,7 @@
       </div>
       <div class="header-actions">
         <el-button size="small" icon="el-icon-crop" @click="fitView" :disabled="!hasData">适应画布</el-button>
+        <el-button size="small" :type="showAccess ? 'primary' : 'default'" icon="el-icon-share" @click="toggleAccess" :disabled="!hasData">接入连线</el-button>
         <el-button size="small" icon="el-icon-refresh-left" @click="resetView" :disabled="!hasData">重置视图</el-button>
         <el-button size="small" icon="el-icon-refresh" @click="fetchAll" :loading="loading">刷新</el-button>
         <el-button size="small" icon="el-icon-download" @click="exportPNG" :loading="exportingPNG">导出PNG</el-button>
@@ -82,6 +83,9 @@ export default {
       exportingPNG: false,
       exportingMaskedPNG: false,
       showDiagnostics: false,
+      // 区域内默认不画接入连线：主机在区域框内本身就表示挂在该机段的接入交换机上，
+      // 30+ 条下探线只是把框这件事重画一遍，反而把虚拟化关系淹掉
+      showAccess: false,
       graph: { nodes: [], edges: [], clusters: [], diagnostics: [], stats: {} },
       layout: { positions: {}, clusters: {} },
       tooltip: { visible: false, x: 0, y: 0, html: '' }
@@ -104,7 +108,8 @@ export default {
       return this.graph.diagnostics || []
     },
     legend() {
-      return legendEntries()
+      // 图例必须跟着实际绘制内容走，否则等于在图上标注一条根本不存在的线
+      return legendEntries().filter(e => this.showAccess || e.key !== 'access')
     }
   },
   mounted() {
@@ -361,7 +366,22 @@ export default {
             'taxi-radius': 12
           }
         },
-        { selector: 'edge.class-access', style: { width: 1.2, 'line-color': '#94a3b8', 'curve-style': 'straight' } },
+        {
+          // 接入线走「总线」而不是放射斜线：所有接入边共享同一个源（区域接入交换），
+          // 固定转折距离使它们在交换机下方同一高度折成水平段，再垂直下探到各主机。
+          // 默认不绘制（display:none），由头部「接入连线」开关切换；边仍然留在图模型里，
+          // 只是不画，因此切换不需要重建实例、也不会丢视口。
+          selector: 'edge.class-access',
+          style: {
+            width: 1.2,
+            'line-color': '#94a3b8',
+            'curve-style': 'taxi',
+            'taxi-direction': 'vertical',
+            'taxi-turn': '34px',
+            'taxi-radius': 6,
+            display: this.showAccess ? 'element' : 'none'
+          }
+        },
         {
           selector: 'edge.class-virtual',
           style: { width: 1.2, 'line-color': '#a855f7', 'line-style': 'dashed', 'curve-style': 'straight' }
@@ -421,6 +441,11 @@ export default {
     },
     fitView() {
       if (this.cy) this.cy.fit(undefined, 40)
+    },
+    toggleAccess() {
+      this.showAccess = !this.showAccess
+      // 只切 display，不重建实例：保留当前缩放与平移
+      if (this.cy) this.cy.edges('.class-access').style('display', this.showAccess ? 'element' : 'none')
     },
     resetView() {
       if (!this.cy) return

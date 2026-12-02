@@ -34,7 +34,9 @@ export const LAYOUT = {
   CLUSTER_HEADER: 42,
   CLUSTER_GAP: 56,
   MIN_INNER_W: 260,
-  MAX_INNER_W: 1080,
+  // 放宽到约 10 列：区域框越「扁」，接入交换到后排主机的连线要越过的行数就越少。
+  // 33 台的 SM Server 从 6 行降到 4 行，穿越数明显下降（实测）。
+  MAX_INNER_W: 1800,
   INTERNET_W: 84,
   INTERNET_H: 72,
   RANK_GAP: 170,
