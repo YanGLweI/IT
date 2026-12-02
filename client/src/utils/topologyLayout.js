@@ -44,7 +44,14 @@ export const LAYOUT = {
   CLUSTER_TO_FW_GAP: 104,
   FW_MIN_SPAN: 280,
   FW_GAP: 96,
-  UNASSIGNED_GAP: 130
+  UNASSIGNED_GAP: 130,
+  // 横向预算：防火墙子树与区域框排到一行里超过这个宽度就换行，
+  // 用纵向空间换横向长度。不限的话 8 个区域能铺到 ~9900 单位，宽高比 6:1，
+  // 中间大片空白，导出时还会因为长边过大而被压低倍率。
+  MAX_SPINE_W: 4600,
+  CLUSTER_ROW_GAP: 56,
+  SPINE_ROW_GAP: 120,
+  ROOT_GAP: 150
 }
 
 function groupBy (list, keyFn) {
@@ -227,56 +234,103 @@ export function computeLayout (graph, opts) {
     else unassigned.push(id)
   })
 
-  const widthCache = new Map()
+  // 按宽度预算把一组条目打包成多行，超出就换行
+  const packRows = (items, widthOf, maxW, gap) => {
+    const rows = []
+    let current = []
+    let currentW = 0
+    items.forEach(item => {
+      const w = widthOf(item)
+      if (current.length && currentW + gap + w > maxW) {
+        rows.push({ items: current, width: currentW })
+        current = []
+        currentW = 0
+      }
+      currentW += (current.length ? gap : 0) + w
+      current.push(item)
+    })
+    if (current.length) rows.push({ items: current, width: currentW })
+    return rows
+  }
+
+  const subtreeCache = new Map()
   const measure = id => {
-    if (widthCache.has(id)) return widthCache.get(id)
-    widthCache.set(id, 0) // 防御：后端已断环，这里再兜一层避免任何情况下递归不终止
+    if (subtreeCache.has(id)) return subtreeCache.get(id)
+    // 递归兜底：后端已断环，这里再防一层保证任何情况下都能终止
+    subtreeCache.set(id, { width: cfg.FW_MIN_SPAN, height: cfg.FW_H, ownRows: [], kidRows: [] })
+
     const owned = clustersByFW.get(id) || []
-    const own = owned
-      .map(cid => clusterMeta.get(cid).box.width)
-      .reduce((a, b) => a + b + cfg.CLUSTER_GAP, 0)
+    const ownRows = packRows(owned, cid => clusterMeta.get(cid).box.width, cfg.MAX_SPINE_W, cfg.CLUSTER_GAP)
+    let ownW = 0
+    let ownH = 0
+    ownRows.forEach((row, i) => {
+      ownW = Math.max(ownW, row.width)
+      const rowH = row.items.reduce((acc, cid) => Math.max(acc, clusterMeta.get(cid).box.height), 0)
+      ownH += rowH + (i ? cfg.CLUSTER_ROW_GAP : 0)
+    })
+
     const kids = fwChildren.get(id) || []
-    const childWidths = kids.map(k => measure(k))
-    const childTotal = childWidths.reduce((a, b) => a + b + cfg.FW_GAP, 0) - (kids.length ? cfg.FW_GAP : 0)
-    const ownTotal = owned.length ? own - cfg.CLUSTER_GAP : 0
-    const w = Math.max(ownTotal, childTotal, cfg.FW_MIN_SPAN)
-    widthCache.set(id, w)
-    return w
+    // 子防火墙不换行（预算设为 Infinity）：一旦把子防火墙排成多行，
+    // 到后排防火墙的主干就必须从中间那排区域框里穿过去，等于凭空画出一条穿过无关网段的线。
+    // 换行只用在「同一防火墙下的区域」这一层，那层换行不会产生穿越。
+    const kidRows = packRows(kids, k => measure(k).width, Infinity, cfg.FW_GAP)
+    let kidW = 0
+    let kidH = 0
+    kidRows.forEach((row, i) => {
+      kidW = Math.max(kidW, row.width)
+      const rowH = row.items.reduce((acc, k) => Math.max(acc, measure(k).height), 0)
+      kidH += rowH + (i ? cfg.SPINE_ROW_GAP : 0)
+    })
+
+    const width = Math.max(ownW, kidW, cfg.FW_MIN_SPAN)
+    let height = cfg.FW_H
+    if (ownRows.length) height += cfg.FW_TO_CLUSTER + ownH
+    if (kidRows.length) height += (ownRows.length ? cfg.CLUSTER_TO_FW_GAP : cfg.FW_TO_CLUSTER) + kidH
+    const result = { width, height, ownRows, kidRows }
+    subtreeCache.set(id, result)
+    return result
   }
 
   const visit = new Set()
   const place = (id, x, y) => {
-    if (visit.has(id)) return 0
+    if (visit.has(id)) return
     visit.add(id)
-    const w = measure(id)
-    positions[id] = { x: x + w / 2, y: y + cfg.FW_H / 2 }
+    const m = measure(id)
+    const centerX = x + m.width / 2
+    positions[id] = { x: centerX, y: y + cfg.FW_H / 2 }
+    let cursorY = y + cfg.FW_H / 2
 
-    const owned = clustersByFW.get(id) || []
-    let ownHeight = 0
-    if (owned.length) {
-      const total = owned.reduce((acc, cid) => acc + clusterMeta.get(cid).box.width + cfg.CLUSTER_GAP, 0) - cfg.CLUSTER_GAP
-      let cx = x + (w - total) / 2
-      const top = y + cfg.FW_H / 2 + cfg.FW_TO_CLUSTER
-      owned.forEach(cid => {
-        const meta = clusterMeta.get(cid)
-        placeCluster(cid, meta, cx, top)
-        cx += meta.box.width + cfg.CLUSTER_GAP
-        ownHeight = Math.max(ownHeight, meta.box.height)
+    if (m.ownRows.length) {
+      cursorY += cfg.FW_TO_CLUSTER
+      m.ownRows.forEach(row => {
+        let sx = centerX - row.width / 2
+        let rowH = 0
+        row.items.forEach(cid => {
+          const meta = clusterMeta.get(cid)
+          placeCluster(cid, meta, sx, cursorY)
+          sx += meta.box.width + cfg.CLUSTER_GAP
+          rowH = Math.max(rowH, meta.box.height)
+        })
+        cursorY += rowH + cfg.CLUSTER_ROW_GAP
       })
+      cursorY += cfg.CLUSTER_TO_FW_GAP - cfg.CLUSTER_ROW_GAP
+    } else if (m.kidRows.length) {
+      cursorY += cfg.FW_TO_CLUSTER
     }
 
-    const kids = fwChildren.get(id) || []
-    if (kids.length) {
-      const childY = y + cfg.FW_H / 2 + (owned.length ? cfg.FW_TO_CLUSTER + ownHeight + cfg.CLUSTER_TO_FW_GAP : cfg.RANK_GAP)
-      const childWidths = kids.map(measure)
-      const total = childWidths.reduce((a, b) => a + b + cfg.FW_GAP, 0) - cfg.FW_GAP
-      let kx = x + (w - total) / 2
-      kids.forEach((kid, i) => {
-        place(kid, kx, childY)
-        kx += childWidths[i] + cfg.FW_GAP
+    if (m.kidRows.length) {
+      m.kidRows.forEach(row => {
+        let sx = centerX - row.width / 2
+        let rowH = 0
+        row.items.forEach(kid => {
+          const km = measure(kid)
+          place(kid, sx, cursorY)
+          sx += km.width + cfg.FW_GAP
+          rowH = Math.max(rowH, km.height)
+        })
+        cursorY += rowH + cfg.SPINE_ROW_GAP
       })
     }
-    return w
   }
 
   const placeCluster = (cid, meta, x, y) => {
@@ -290,12 +344,21 @@ export function computeLayout (graph, opts) {
     clusterBoxes[cid] = { x, y, width: box.width, height: box.height }
   }
 
-  let cursor = 0
-  uniqueRoots.forEach(id => {
-    const w = place(id, cursor, cfg.RANK_GAP)
-    cursor += w + cfg.UNASSIGNED_GAP
+  // 根也不换行，理由同 kidRows：多排根会让互联网到后排根的干线穿过中间的区域框
+  const rootRows = packRows(uniqueRoots, rid => measure(rid).width, Infinity, cfg.ROOT_GAP)
+  let rootCursorY = cfg.RANK_GAP
+  let spineRight = 0
+  rootRows.forEach(row => {
+    spineRight = Math.max(spineRight, row.width / 2)
+    let sx = -row.width / 2
+    row.items.forEach(rid => {
+      const rm = measure(rid)
+      place(rid, sx, rootCursorY)
+      sx += rm.width + cfg.ROOT_GAP
+    })
+    const rowH = row.items.reduce((acc, rid) => Math.max(acc, measure(rid).height), 0)
+    rootCursorY += rowH + cfg.SPINE_ROW_GAP
   })
-  const spineRight = cursor - (uniqueRoots.length ? cfg.UNASSIGNED_GAP : 0)
 
   // 未挂靠防火墙的区域独立成框，排在主干右侧，不臆造上联
   if (unassigned.length) {

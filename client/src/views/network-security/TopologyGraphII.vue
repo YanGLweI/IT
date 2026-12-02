@@ -72,7 +72,12 @@ import {
 } from '@/utils/topologySymbols'
 
 // 导出时约束画布最长边，既保证清晰度又不撞浏览器 canvas 面积上限
-const EXPORT_MAX_SIDE = 5200
+// 导出分辨率策略：以「文字可读」为准，而不是把整图硬塞进某个固定边长。
+// 之前只限长边 5200px，拓扑展宽到 ~9860 单位后 scale 掉到 0.53，
+// 9px 的节点字号只剩 4.7px，导出的 PNG 一放大就全是糊的。
+const EXPORT_MAX_SIDE = 14000   // 单边上限，避开浏览器 canvas 最大尺寸限制
+const EXPORT_MAX_PIXELS = 120e6 // 面积上限，防止 canvas 内存爆掉
+const EXPORT_MAX_SCALE = 2.4
 
 export default {
   name: 'TopologyGraphII',
@@ -342,17 +347,20 @@ export default {
           }
         },
         {
-          // 主干用 taxi 并在「防火墙行与区域框行之间的走廊」里转折（55px 落在 220~291 之间）。
-          // 若按百分比转折，转折点是到子防火墙距离的比例，会落在父级自己的区域框里，
-          // 干线就从上到下穿过无关区域的设备。
+          // 主干用 taxi 竖向，转折比例 15% 是实测扫出来的最优值（10%~15% 只穿 1 个框，
+          // 20%~45% 会穿 6 个）。无法降到 0：父级自己的区域框与子防火墙的下探 x 落在同一段
+          // 横向区间里，任何单一比例都至少有一处穿越，彻底消除需要预留竖向走线通道。
+          // 因此把主干抬到节点之上，让这一处穿越读作「干线跨过网段」而不是「连到某台设备」。
           selector: 'edge.class-backbone',
           style: {
             width: 3,
             'line-color': '#475569',
             'curve-style': 'taxi',
             'taxi-direction': 'vertical',
-            'taxi-turn': '55px',
-            'taxi-radius': 14
+            'taxi-turn': '15%',
+            'taxi-radius': 14,
+            'z-index-compare': 'manual',
+            'z-index': 30
           }
         },
         {
@@ -490,10 +498,12 @@ export default {
     },
     // cytoscape 的 png() 只输出画布内容，而图例是页面上的 DOM，不单独合成就会丢。
     // cytoscape 也没有 ECharts 那种 graphic 图层，所以在导出位图上重绘一遍图例。
-    async composeLegend(graphDataURL) {
+    async composeLegend(graphDataURL, scale) {
       const base = await this.loadImage(graphDataURL)
       const entries = this.legend
-      const fontPx = Math.min(34, Math.max(16, Math.round(base.width / 78)))
+      // 图例字号跟随导出倍率：节点标签是 9~11 模型单位，导出后约 11*scale 像素，
+      // 图例用同样口径才不会被大图「衬得越来越小」
+      const fontPx = Math.min(46, Math.max(16, Math.round(11 * (scale || 1))))
       const iconPx = Math.round(fontPx * 1.55)
       const textOffset = Math.round(fontPx * 0.45)
       const gap = Math.round(fontPx * 1.4)
@@ -607,9 +617,13 @@ export default {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         const bb = off.elements().boundingBox()
         if (!bb || !bb.w || !bb.h) throw new Error('拓扑图为空，导出中止')
-        const scale = Math.max(0.4, Math.min(2.4, EXPORT_MAX_SIDE / Math.max(bb.w, bb.h)))
+        // 取「边长上限」与「面积上限」里更小的那个作为放大倍数；
+        // 不再设 0.4 的下限，那正是把字号压到不可读的原因
+        const bySide = EXPORT_MAX_SIDE / Math.max(bb.w, bb.h)
+        const byArea = Math.sqrt(EXPORT_MAX_PIXELS / (bb.w * bb.h))
+        const scale = Math.min(bySide, byArea, EXPORT_MAX_SCALE)
         const graphOnly = off.png({ full: true, scale, bg: '#ffffff', output: 'base64uri' })
-        return this.composeLegend(graphOnly)
+        return this.composeLegend(graphOnly, scale)
       } finally {
         // 异常路径也必须销毁，否则每次失败都会泄漏一个 canvas 实例
         if (off) off.destroy()
