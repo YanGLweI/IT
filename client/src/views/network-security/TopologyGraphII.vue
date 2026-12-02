@@ -101,6 +101,7 @@ export default {
     // 既拖慢渲染也可能干扰库内部逻辑。它们不参与模板渲染，无需响应式。
     this.cy = null
     this.resizeObserver = null
+    this.resizeFrame = null
   },
   computed: {
     hasData() {
@@ -119,15 +120,32 @@ export default {
   },
   mounted() {
     this.fetchAll()
-    // 容器尺寸变化后必须让 cytoscape 重算，否则画布停留在旧的 0×0 或旧尺寸
+    // 容器尺寸变化后必须让 cytoscape 重算，否则画布停留在旧的 0×0 或旧尺寸。
+    // 回调里不能同步动 DOM：cytoscape 的 resize() 会往被观察子树写像素样式，
+    // 于是回调自己又触发一次通知，浏览器抛出 "ResizeObserver loop completed with
+    // undelivered notifications"，dev-server 的错误浮层会把它升级成整屏报错。
+    // 用 rAF 把同一帧内的多次通知合并成一次即可断掉回环。
     if (typeof ResizeObserver !== 'undefined' && this.$refs.cyRef) {
       this.resizeObserver = new ResizeObserver(() => {
-        if (this.cy) this.cy.resize().fit(undefined, 40)
+        if (this.resizeFrame) return // 本帧已排过，直接忽略后续通知
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = null
+          const cy = this.cy
+          const el = this.$refs.cyRef
+          if (!cy || !el) return
+          // 尺寸没实际变化就不动，也不重新 fit，避免切换面板时视角跳动
+          if (Math.abs(el.clientWidth - cy.width()) < 1 && Math.abs(el.clientHeight - cy.height()) < 1) return
+          cy.resize()
+        })
       })
       this.resizeObserver.observe(this.$refs.cyRef)
     }
   },
   beforeDestroy() {
+    if (this.resizeFrame) {
+      cancelAnimationFrame(this.resizeFrame)
+      this.resizeFrame = null
+    }
     this.destroyCy()
     if (this.resizeObserver) {
       this.resizeObserver.disconnect()
@@ -498,12 +516,13 @@ export default {
     },
     // cytoscape 的 png() 只输出画布内容，而图例是页面上的 DOM，不单独合成就会丢。
     // cytoscape 也没有 ECharts 那种 graphic 图层，所以在导出位图上重绘一遍图例。
-    async composeLegend(graphDataURL, scale) {
+    async composeLegend(graphDataURL) {
       const base = await this.loadImage(graphDataURL)
       const entries = this.legend
-      // 图例字号跟随导出倍率：节点标签是 9~11 模型单位，导出后约 11*scale 像素，
-      // 图例用同样口径才不会被大图「衬得越来越小」
-      const fontPx = Math.min(46, Math.max(16, Math.round(11 * (scale || 1))))
+      // 图例字号按导出图宽度取值，而不是按模型的绘制倍率：
+      // 拓扑铺到上万像素宽时，跟着倍率算出来的字号只有二十几像素，
+      // 图例缩在左上角一条细缝里，跟整张图完全不成比例
+      const fontPx = Math.min(80, Math.max(26, Math.round(base.width / 100)))
       const iconPx = Math.round(fontPx * 1.55)
       const textOffset = Math.round(fontPx * 0.45)
       const gap = Math.round(fontPx * 1.4)
@@ -623,7 +642,7 @@ export default {
         const byArea = Math.sqrt(EXPORT_MAX_PIXELS / (bb.w * bb.h))
         const scale = Math.min(bySide, byArea, EXPORT_MAX_SCALE)
         const graphOnly = off.png({ full: true, scale, bg: '#ffffff', output: 'base64uri' })
-        return this.composeLegend(graphOnly, scale)
+        return this.composeLegend(graphOnly)
       } finally {
         // 异常路径也必须销毁，否则每次失败都会泄漏一个 canvas 实例
         if (off) off.destroy()
